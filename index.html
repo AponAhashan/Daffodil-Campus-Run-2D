@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Campus Run 2D</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Custom Background Music for Home & Level Screens -->
+    <audio id="menuBgmAudio" src="menu-bgm.mp3" loop preload="auto"></audio>
+
+    <!-- 1. Intro Logo Screen -->
+    <div id="splashScreen" class="screen splash-screen active">
+      <img src="logo.png" alt="Mr. Ahashan Logo" class="splash-logo" />
+    </div>
+
+    <!-- 1b. Story Video Screen -->
+    <section id="storyScreen" class="screen story-screen">
+      <video id="storyVideo" class="story-video" src="story.mp4" playsinline webkit-playsinline preload="auto"></video>
+      <audio id="storyAudio" src="story-audio.mp3" preload="auto"></audio>
+      <div class="story-vignette"></div>
+
+      <!-- Center Circle Sound Icon + Label -->
+      <div id="centerStoryTrigger" class="story-center-trigger">
+        <button id="centerStorySoundBtn" class="story-center-circle-btn" type="button" aria-label="Tap to watch story">
+          <!-- Sound On SVG -->
+          <svg id="centerIconSoundOn" viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <!-- Sound Off SVG -->
+          <svg id="centerIconSoundOff" class="hidden" viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+        </button>
+        <span class="center-watch-label">Tap to watch story</span>
+      </div>
+
+      <div class="story-top-actions">
+        <button id="muteToggleBtn" class="story-icon-btn" type="button" aria-label="Toggle Sound">
+          <!-- Sound On SVG -->
+          <svg id="iconSoundOn" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <!-- Sound Off SVG -->
+          <svg id="iconSoundOff" class="hidden" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+        </button>
+        <button id="skipStoryBtn" class="story-action-btn skip-btn" type="button">SKIP</button>
+      </div>
+    </section>
+
+    <!-- 1c. Post-Story Description Screen -->
+    <section id="storyNoteScreen" class="screen story-note-screen">
+      <div class="story-note-box">
+        <p id="storyNoteText" class="story-note-text">
+          A small game created with the help of AI, just for fun and creativity. This project was an experiment to explore game development, try new ideas, and see what AI can do. Hope you enjoy playing it!
+        </p>
+        <div class="story-note-footer">
+          <button id="storyOkBtn" class="story-ok-btn" type="button">OK</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Home Screen -->
+    <section id="homeScreen" class="screen home-screen">
+      <div class="home-backdrop"></div>
+      <div class="home-content">
+        <h1 class="game-title">CAMPUS RUN</h1>
+        <div class="home-actions">
+          <button id="startBtn" class="btn primary" type="button">START</button>
+          <button id="creditsBtn" class="btn secondary" type="button">CREDITS</button>
+          <button id="quitBtn" class="btn secondary" type="button">QUIT</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2b. Credits Screen -->
+    <section id="creditsScreen" class="screen credits-screen">
+      <header class="top-bar">
+        <button id="backFromCreditsBtn" class="mini-btn" type="button">HOME</button>
+        <h2>CREDITS</h2>
+        <span class="badge">TEAM &amp; AI</span>
+      </header>
+      <div class="credits-stage">
+        <div id="creditsSerialList" class="credits-serial-list">
+          <div class="credit-item" data-index="0">Apon Ahashan</div>
+          <div class="credit-item" data-index="1">Dept. of Computer Science &amp; Engineering</div>
+          <div class="credit-item" data-index="2">Daffodil International University</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Level Select Screen (Interactive Campus Map) -->
+    <section id="levelScreen" class="screen level-screen">
+      <header class="top-bar">
+        <button id="backToHomeBtn" class="mini-btn" type="button">HOME</button>
+        <h2>CAMPUS MAP</h2>
+        <span class="badge">10 LEVELS</span>
+      </header>
+      <div id="mapViewport" class="map-viewport">
+        <div id="mapCanvasWrap" class="map-canvas-wrap">
+          <img src="campus-map.jpg" alt="DIU Campus Map" class="campus-map-img" />
+          <svg id="mapRouteSvg" class="map-route-svg" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg>
+          <div id="mapPinsLayer" class="map-pins-layer"></div>
+        </div>
+        <div class="map-hint-pill">&larr; Swipe map &amp; tap a building &rarr;</div>
+      </div>
+    </section>
+
+    <!-- 4. Gameplay Screen -->
+    <section id="gameScreen" class="screen game-screen">
+      <header class="hud">
+        <div class="hud-cell">
+          <span id="hudLevelLabel" class="hud-label">LEVEL 1</span>
+          <strong id="hudLevel" class="hud-val">1 number Gate</strong>
+        </div>
+        <div class="hud-cell">
+          <span class="hud-label">TIME LEFT</span>
+          <strong id="hudTimer" class="hud-val">40s</strong>
+        </div>
+        <button id="hudBackBtn" class="hud-exit" type="button">MAP</button>
+      </header>
+
+      <div id="gameStageWrap" class="stage-wrap">
+        <canvas id="gameCanvas"></canvas>
+
+        <!-- In-Canvas Side Touch Zones + Controls -->
+        <div id="leftTouchZone" class="side-touch-zone left-zone" aria-hidden="true"></div>
+        <div id="rightTouchZone" class="side-touch-zone right-zone" aria-hidden="true"></div>
+
+        <div class="canvas-controls">
+          <button id="duckBtn" class="ctrl-btn circle-ctrl" type="button">SLIDE</button>
+          <button id="jumpBtn" class="ctrl-btn circle-ctrl primary" type="button">JUMP</button>
+        </div>
+
+        <!-- Pre-Level 3-2-1 Countdown Overlay -->
+        <div id="countdownOverlay" class="countdown-overlay">
+          <span id="countdownNumber" class="countdown-number">3</span>
+        </div>
+
+        <!-- Level Complete Modal -->
+        <div id="levelCompleteModal" class="modal">
+          <div class="modal-card">
+            <span class="modal-tag win">LEVEL CLEARED</span>
+            <h3 id="completeTitle">LEVEL 1 COMPLETE</h3>
+            <p class="modal-sub" id="completeInfo">You survived the timer!</p>
+            <button id="nextLevelBtn" class="btn primary" type="button">NEXT LEVEL</button>
+            <button id="completeLevelsBtn" class="btn secondary" type="button">CAMPUS MAP</button>
+          </div>
+        </div>
+
+        <!-- Game Over Modal -->
+        <div id="gameOverModal" class="modal">
+          <div class="modal-card">
+            <span class="modal-tag fail">CAUGHT!</span>
+            <h3 id="failReason">Caught!</h3>
+            <p class="modal-sub" id="failTimeInfo">Time left: 0s</p>
+            <button id="retryBtn" class="btn primary" type="button">RETRY LEVEL</button>
+            <button id="failLevelsBtn" class="btn secondary" type="button">CAMPUS MAP</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Game Finale Screen -->
+    <section id="gameFinaleScreen" class="screen finale-screen">
+      <div class="finale-card">
+        <p id="finaleLine1" class="finale-line-main">And Thats the End</p>
+        <p id="finaleLine2" class="finale-line-sub">Thank you for playing</p>
+        <button id="finaleHomeBtn" class="btn primary finale-btn" type="button">BACK TO HOME</button>
+      </div>
+    </section>
+
+    <!-- Quit Confirmation / Exited Screen -->
+    <section id="quitScreen" class="screen quit-screen">
+      <div class="modal-card">
+        <span class="modal-tag">EXIT</span>
+        <h3>GAME CLOSED</h3>
+        <p class="modal-sub">Thanks for playing Campus Run.</p>
+        <button id="reopenBtn" class="btn primary" type="button">BACK TO HOME</button>
+      </div>
+    </section>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
