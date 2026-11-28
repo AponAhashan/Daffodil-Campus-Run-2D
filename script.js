@@ -6,9 +6,10 @@ const STORY_AUDIO_SRC = 'story-audio.mp3';
 const MENU_BGM_SRC = 'menu-bgm.mp3';
 
 // ==========================================
-// ASEPRITE HERO SPRITE LOADER (PNG)
+// ASEPRITE HERO SPRITE LOADER (UP TO 16 RUN FRAMES)
 // ==========================================
-const MAX_RUN_FRAMES = 8; // Checks hero-run-1.png up to hero-run-8.png
+const MAX_RUN_FRAMES = 16; // Auto-detects hero-run-1.png up to hero-run-16.png
+const RUN_STRIDE_LENGTH = 115; // Higher value = slower, smoother frame animation speed
 const heroSprites = {
   runFrames: [],
   idle: null,
@@ -25,11 +26,11 @@ function loadOptionalSprite(src, onLoadSuccess) {
     }
   });
   img.addEventListener('error', () => {
-    // Missing sprite safely ignored; fallback will handle rendering
+    // Missing sprite safely ignored; fallback handles rendering
   });
 }
 
-// Auto-detect available hero-run-1.png, hero-run-2.png, ...
+// Auto-detect available hero-run-1.png, hero-run-2.png, ... hero-run-16.png
 const rawRunSlots = new Array(MAX_RUN_FRAMES).fill(null);
 for (let i = 1; i <= MAX_RUN_FRAMES; i++) {
   loadOptionalSprite(`hero-run-${i}.png`, (img) => {
@@ -1046,6 +1047,7 @@ let rafId = null;
 let playing = false;
 let speed = 3.8;
 let frame = 0;
+let runDistance = 0; // Tracks ground distance covered for realistic stride sync
 let obstacles = [];
 let spawnTimer = 100;
 
@@ -1154,6 +1156,7 @@ function startLevel(lvl) {
   remainingSeconds = getLevelDuration(lvl);
   speed = 3.8 + (lvl - 1) * 0.22;
   frame = 0;
+  runDistance = 0;
   obstacles = [];
   spawnTimer = 98;
 
@@ -1192,8 +1195,8 @@ function jump() {
     player.h = player.normalH;
     player.vy = player.jumpForce;
     player.grounded = false;
-    player.scaleX = 0.9;
-    player.scaleY = 1.12;
+    player.scaleX = 0.88;
+    player.scaleY = 1.14;
     if (duckBtn) duckBtn.classList.remove('active-press');
     playJumpSound();
   }
@@ -1204,7 +1207,7 @@ function setDuck(active) {
   if (active && player.grounded) {
     if (!player.ducking) {
       playSlideSound();
-      player.scaleX = 1.14;
+      player.scaleX = 1.15;
       player.scaleY = 0.82;
     }
     player.ducking = true;
@@ -1679,7 +1682,15 @@ function spawnObstacle() {
   obstacles.push(createObstacleFromKey(chosenKey));
 }
 
-// Helper to resolve the active Aseprite PNG sprite (returns null if no sprites exist)
+// =========================================================
+// REALISTIC RUN CYCLE & SPRITE RESOLVER
+// =========================================================
+function getRunFrameIndex(totalFrames) {
+  // Uses RUN_STRIDE_LENGTH (115px) for a slower, natural frame transition speed
+  const cycleProgress = (runDistance % RUN_STRIDE_LENGTH) / RUN_STRIDE_LENGTH;
+  return Math.floor(cycleProgress * totalFrames) % totalFrames;
+}
+
 function getActiveHeroSprite() {
   const runs = heroSprites.runFrames;
   const hasRuns = runs.length > 0;
@@ -1687,28 +1698,28 @@ function getActiveHeroSprite() {
   // 1. Sliding state -> hero-slide.png (fallback: run frame with slight tilt)
   if (player.ducking && player.grounded) {
     if (heroSprites.slide) {
-      return { img: heroSprites.slide, fallbackTilt: 0 };
+      return { img: heroSprites.slide, fallbackTilt: 0, isRunning: false };
     }
     if (hasRuns) {
-      return { img: runs[0], fallbackTilt: -0.35 };
+      return { img: runs[0], fallbackTilt: -0.35, isRunning: false };
     }
     if (heroSprites.idle) {
-      return { img: heroSprites.idle, fallbackTilt: -0.35 };
+      return { img: heroSprites.idle, fallbackTilt: -0.35, isRunning: false };
     }
     return null;
   }
 
-  // 2. Jumping / Airborne state -> hero-jump.png (fallback: run frame)
+  // 2. Jumping / Airborne state -> hero-jump.png (fallback: mid-stride run frame)
   if (!player.grounded) {
     if (heroSprites.jump) {
-      return { img: heroSprites.jump, fallbackTilt: 0 };
+      return { img: heroSprites.jump, fallbackTilt: 0, isRunning: false };
     }
     if (hasRuns) {
-      const idx = Math.floor(frame * 0.18) % runs.length;
-      return { img: runs[idx], fallbackTilt: 0 };
+      const airIdx = runs.length > 1 ? 1 : 0;
+      return { img: runs[airIdx], fallbackTilt: player.vy < 0 ? -0.06 : 0.06, isRunning: false };
     }
     if (heroSprites.idle) {
-      return { img: heroSprites.idle, fallbackTilt: 0 };
+      return { img: heroSprites.idle, fallbackTilt: 0, isRunning: false };
     }
     return null;
   }
@@ -1716,23 +1727,22 @@ function getActiveHeroSprite() {
   // 3. Standing / Countdown Idle state -> hero-idle.png (fallback: hero-run-1.png)
   if (!playing || isCountingDown) {
     if (heroSprites.idle) {
-      return { img: heroSprites.idle, fallbackTilt: 0 };
+      return { img: heroSprites.idle, fallbackTilt: 0, isRunning: false };
     }
     if (hasRuns) {
-      return { img: runs[0], fallbackTilt: 0 };
+      return { img: runs[0], fallbackTilt: 0, isRunning: false };
     }
     return null;
   }
 
-  // 4. Running state -> loop all detected hero-run-*.png frames
+  // 4. Running state -> loop all detected hero-run-1..16.png frames smoothly
   if (hasRuns) {
-    const animSpeed = 0.16 + speed * 0.015;
-    const frameIndex = Math.floor(frame * animSpeed) % runs.length;
-    return { img: runs[frameIndex], fallbackTilt: 0 };
+    const frameIndex = getRunFrameIndex(runs.length);
+    return { img: runs[frameIndex], fallbackTilt: 0, isRunning: true };
   }
 
   if (heroSprites.idle) {
-    return { img: heroSprites.idle, fallbackTilt: 0 };
+    return { img: heroSprites.idle, fallbackTilt: 0, isRunning: true };
   }
 
   return null;
@@ -1745,15 +1755,23 @@ function drawHero() {
 
   const slideForward = sp * 10;
   const x = player.x + slideForward;
-  const cycle = frame * (0.28 + speed * 0.025);
-  const sinC = Math.sin(cycle);
-  const cosC = Math.cos(cycle);
 
-  // Shadow underneath player
+  // Natural stride phase synced with RUN_STRIDE_LENGTH
+  const stridePhase = (runDistance / RUN_STRIDE_LENGTH) * Math.PI * 2;
+  const sinC = Math.sin(stridePhase);
+  const cosC = Math.cos(stridePhase);
+
+  // Realistic vertical bounce on each footstep
+  const isActivelyRunning = playing && !isCountingDown && player.grounded && !player.ducking;
+  const strideBob = isActivelyRunning ? Math.abs(Math.sin(stridePhase)) * 2.2 : 0;
+
+  // Dynamic ground shadow (stretches & shrinks slightly with stride & jump height)
   const heightAboveGround = Math.max(0, groundY - (player.y + player.h));
-  const shadowScale = Math.max(0.55, 1 - heightAboveGround / 140);
+  const strideShadowPulse = isActivelyRunning ? 1 - Math.abs(sinC) * 0.12 : 1;
+  const shadowScale = Math.max(0.5, (1 - heightAboveGround / 145) * strideShadowPulse);
   const shadowWidth = (player.w * (0.62 + sp * 0.24)) * shadowScale;
-  ctx.fillStyle = 'rgba(0,0,0,0.16)';
+
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
   ctx.beginPath();
   ctx.ellipse(
     x + player.w * 0.52,
@@ -1782,15 +1800,15 @@ function drawHero() {
     }
   }
 
-  // Running dust puffs
-  if (player.grounded && !player.ducking && playing) {
+  // Footstep-synced running dust puffs
+  if (isActivelyRunning) {
     for (let d = 0; d < 3; d++) {
-      const p = ((frame * speed * 0.035 + d * 0.34) % 1);
-      const puffX = x + 6 - p * 26;
-      const puffY = groundY - 2 - p * 7;
-      const puffR = (1 - p) * 3.6;
+      const p = ((runDistance * 0.015 + d * 0.34) % 1);
+      const puffX = x + 6 - p * 28;
+      const puffY = groundY - 1.5 - p * 7.5;
+      const puffR = (1 - p) * 3.5;
       if (puffR > 0.4) {
-        ctx.fillStyle = `rgba(120, 120, 114, ${(1 - p) * 0.34})`;
+        ctx.fillStyle = `rgba(115, 115, 108, ${(1 - p) * 0.35})`;
         ctx.beginPath();
         ctx.arc(puffX, puffY, puffR, 0, Math.PI * 2);
         ctx.fill();
@@ -1810,15 +1828,20 @@ function drawHero() {
     const drawH = targetH;
     const drawW = Math.max(player.w, drawH * aspect);
 
-    // Anchor bottom-center of sprite directly onto player's feet (ground line)
+    // Anchor bottom-center of sprite onto ground line with subtle natural stride bob
     const feetX = x + player.w * 0.5;
-    const feetY = player.y + player.h;
+    const feetY = player.y + player.h - strideBob * 0.5;
+
+    // Subtle forward sprint lean based on running speed
+    const dynamicLean = activeSprite.isRunning
+      ? Math.min(0.06, 0.02 + (speed - 3.8) * 0.012)
+      : activeSprite.fallbackTilt;
 
     ctx.save();
     ctx.imageSmoothingEnabled = false; // Keep Aseprite pixel art crisp
     ctx.translate(feetX, feetY);
-    if (activeSprite.fallbackTilt !== 0) {
-      ctx.rotate(activeSprite.fallbackTilt);
+    if (dynamicLean !== 0) {
+      ctx.rotate(dynamicLean);
     }
     ctx.scale(player.scaleX, player.scaleY);
     ctx.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
@@ -1827,15 +1850,15 @@ function drawHero() {
   }
 
   // =========================================================
-  // BACKUP PROCEDURAL PIXEL RENDER (IF NO PNG FOUND)
+  // UPGRADED REALISTIC BACKUP PIXEL RENDER (IF NO PNG FOUND)
   // =========================================================
-  const runBob = player.grounded && !player.ducking ? Math.abs(sinC) * 4.2 : 0;
+  const runBob = isActivelyRunning ? Math.abs(sinC) * 3.4 : 0;
   const sprintLean =
     player.grounded && !player.ducking
-      ? 0.09
+      ? 0.1
       : player.vy < 0
-      ? -0.05
-      : 0.06;
+      ? -0.06
+      : 0.07;
   const slideLean = -0.14 * sp;
   const y = player.y - runBob;
 
@@ -1895,42 +1918,108 @@ function drawHero() {
     return;
   }
 
-  const legSwing = player.grounded ? sinC * 9.5 : 7;
-  const kneeLift = player.grounded ? Math.max(0, -cosC) * 4.5 : 3;
+  // Articulated 2-joint legs & swinging arms for realistic stride
+  const hipX = x + 18;
+  const hipY = y + 36;
+  const thighLen = 10.5;
+  const shinLen = 9.5;
 
+  const drawArticulatedLeg = (phaseAngle, pantColor, shoeColor) => {
+    const thighAngle = Math.sin(phaseAngle) * 0.62;
+    const kneeBend = Math.max(0.12, -Math.cos(phaseAngle) * 0.85 + 0.35);
+    const kneeX = hipX + Math.sin(thighAngle) * thighLen;
+    const kneeY = hipY + Math.cos(thighAngle) * thighLen;
+    const footX = kneeX + Math.sin(thighAngle - kneeBend) * shinLen;
+    const footY = kneeY + Math.cos(thighAngle - kneeBend) * shinLen;
+
+    ctx.strokeStyle = '#111111';
+    ctx.lineWidth = 6.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(hipX, hipY);
+    ctx.lineTo(kneeX, kneeY);
+    ctx.lineTo(footX, footY);
+    ctx.stroke();
+
+    ctx.strokeStyle = pantColor;
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.moveTo(hipX, hipY);
+    ctx.lineTo(kneeX, kneeY);
+    ctx.lineTo(footX, footY);
+    ctx.stroke();
+
+    // Sneaker
+    ctx.fillStyle = shoeColor;
+    ctx.strokeStyle = '#111111';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(footX - 2, footY - 2.5, 9, 5, 2.5);
+    ctx.fill();
+    ctx.stroke();
+  };
+
+  const leftPhase = player.grounded ? stridePhase : 0.45;
+  const rightPhase = player.grounded ? stridePhase + Math.PI : -0.55;
+
+  // Back leg
+  drawArticulatedLeg(rightPhase, '#cbd5e1', '#94a3b8');
+
+  // Backpack
+  ctx.fillStyle = '#111111';
+  ctx.beginPath();
+  ctx.roundRect(x - 6, y + 18, 11, 18, 4);
+  ctx.fill();
+
+  // Torso
   ctx.strokeStyle = '#111111';
   ctx.lineWidth = 1.8;
-
-  ctx.fillStyle = '#e5e7eb';
-  ctx.beginPath();
-  ctx.roundRect(x + 22 - legSwing * 0.45, y + 36, 9, 20 - kneeLift * 0.4, 4);
-  ctx.fill();
-  ctx.stroke();
-
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.roundRect(x + 7 + legSwing * 0.55, y + 36 - kneeLift * 0.35, 9.5, 20, 4);
+  ctx.roundRect(x + 3, y + 17, 31, 20, 8);
   ctx.fill();
   ctx.stroke();
 
+  // Backpack strap
   ctx.fillStyle = '#111111';
-  ctx.beginPath();
-  ctx.roundRect(x - 7, y + 18, 12, 19, 4);
-  ctx.fill();
+  ctx.fillRect(x + 8, y + 18, 4.5, 18);
 
-  ctx.fillStyle = '#ffffff';
+  // Front leg
+  drawArticulatedLeg(leftPhase, '#f8fafc', '#dc2626');
+
+  // Swinging front arm (counter-phase to front leg)
+  const shoulderX = x + 17;
+  const shoulderY = y + 21;
+  const armAngle = player.grounded ? -Math.sin(leftPhase) * 0.65 : -0.4;
+  const elbowX = shoulderX + Math.sin(armAngle) * 8;
+  const elbowY = shoulderY + Math.cos(armAngle) * 8;
+  const handX = elbowX + Math.sin(armAngle + 0.75) * 7.5;
+  const handY = elbowY + Math.cos(armAngle + 0.75) * 7.5;
+
+  ctx.strokeStyle = '#111111';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.roundRect(x + 2, y + 17, 34, 21, 9);
-  ctx.fill();
+  ctx.moveTo(shoulderX, shoulderY);
+  ctx.lineTo(elbowX, elbowY);
+  ctx.lineTo(handX, handY);
   ctx.stroke();
 
-  ctx.fillStyle = '#111111';
-  ctx.fillRect(x + 7, y + 18, 5, 18);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(shoulderX, shoulderY);
+  ctx.lineTo(elbowX, elbowY);
+  ctx.lineTo(handX, handY);
+  ctx.stroke();
 
-  const headY = y + 11 - cosC * 1.1;
+  // Head
+  const headY = y + 10.5 - cosC * 0.9;
+  ctx.strokeStyle = '#111111';
+  ctx.lineWidth = 1.8;
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.arc(x + 19, headY, 10.5, 0, Math.PI * 2);
+  ctx.arc(x + 19, headY, 10.2, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
@@ -1939,7 +2028,7 @@ function drawHero() {
 
   ctx.fillStyle = '#78350f';
   ctx.beginPath();
-  ctx.arc(x + 19, headY - 2, 10.8, Math.PI * 0.95, Math.PI * 2.05);
+  ctx.arc(x + 19, headY - 2, 10.5, Math.PI * 0.95, Math.PI * 2.05);
   ctx.fill();
   ctx.fillRect(x + 21, headY - 5, 12, 3);
 
@@ -2571,7 +2660,7 @@ function drawMotionGroundAndAccents() {
   ctx.fillRect(-80, groundY + 3, worldWidth + 160, belowGroundH);
 
   const dashStep = 56;
-  const dashOffset = (frame * speed * 1.15) % dashStep;
+  const dashOffset = (runDistance * 1.15) % dashStep;
   ctx.fillStyle = 'rgba(17, 17, 17, 0.28)';
   for (let gx = worldWidth + 60 - dashOffset; gx > -80; gx -= dashStep) {
     ctx.fillRect(gx, groundY + 12, 24, 3);
@@ -2579,7 +2668,7 @@ function drawMotionGroundAndAccents() {
 
   ctx.strokeStyle = 'rgba(17, 17, 17, 0.14)';
   ctx.lineWidth = 1.5;
-  const streakOffset = (frame * speed * 1.4) % 140;
+  const streakOffset = (runDistance * 1.4) % 140;
   for (let sx = worldWidth + 80 - streakOffset; sx > -100; sx -= 140) {
     const sy = Math.max(36, groundY - 95);
     ctx.beginPath();
@@ -2603,7 +2692,7 @@ function drawLevelBackground() {
 
   ctx.strokeStyle = '#ecece6';
   ctx.lineWidth = 1;
-  const offset = (frame * speed * 0.65) % 40;
+  const offset = (runDistance * 0.65) % 40;
   for (let gx = -offset - 40; gx < worldWidth + 80; gx += 40) {
     ctx.beginPath();
     ctx.moveTo(gx, -40);
@@ -2618,6 +2707,7 @@ function gameLoop(now) {
   const dt = Math.max(0, Math.min(0.033, rawDt));
   lastTimestamp = now;
   frame++;
+  runDistance += speed;
 
   remainingSeconds -= dt;
   hudTimerEl.textContent = `${Math.max(0, Math.ceil(remainingSeconds))}s`;
