@@ -1,9 +1,54 @@
 const TOTAL_LEVELS = 10;
 const BASE_SECONDS = 40; // Level 1 = 40s
-const STEP_SECONDS = 15; // +15s per level (Changed from 20s)
+const STEP_SECONDS = 15; // +15s per level
 const STORY_VIDEO_SRC = 'story.mp4';
 const STORY_AUDIO_SRC = 'story-audio.mp3';
 const MENU_BGM_SRC = 'menu-bgm.mp3';
+
+// ==========================================
+// ASEPRITE HERO SPRITE LOADER (PNG)
+// ==========================================
+const MAX_RUN_FRAMES = 8; // Checks hero-run-1.png up to hero-run-8.png
+const heroSprites = {
+  runFrames: [],
+  idle: null,
+  jump: null,
+  slide: null
+};
+
+function loadOptionalSprite(src, onLoadSuccess) {
+  const img = new Image();
+  img.src = src;
+  img.addEventListener('load', () => {
+    if (img.naturalWidth > 0) {
+      onLoadSuccess(img);
+    }
+  });
+  img.addEventListener('error', () => {
+    // Missing sprite safely ignored; fallback will handle rendering
+  });
+}
+
+// Auto-detect available hero-run-1.png, hero-run-2.png, ...
+const rawRunSlots = new Array(MAX_RUN_FRAMES).fill(null);
+for (let i = 1; i <= MAX_RUN_FRAMES; i++) {
+  loadOptionalSprite(`hero-run-${i}.png`, (img) => {
+    rawRunSlots[i - 1] = img;
+    heroSprites.runFrames = rawRunSlots.filter(Boolean);
+  });
+}
+
+loadOptionalSprite('hero-idle.png', (img) => {
+  heroSprites.idle = img;
+});
+
+loadOptionalSprite('hero-jump.png', (img) => {
+  heroSprites.jump = img;
+});
+
+loadOptionalSprite('hero-slide.png', (img) => {
+  heroSprites.slide = img;
+});
 
 // Custom Funny Obstacle Sound Files (Put these in the same folder as index.html)
 const OBSTACLE_SFX_FILES = {
@@ -1107,7 +1152,7 @@ function startLevel(lvl) {
   focusedLevelOnMap = lvl;
   const cfg = getLevelConfig(lvl);
   remainingSeconds = getLevelDuration(lvl);
-  speed = 3.8 + (lvl - 1) * 0.22; // Increased per-level speed rate
+  speed = 3.8 + (lvl - 1) * 0.22;
   frame = 0;
   obstacles = [];
   spawnTimer = 98;
@@ -1634,6 +1679,65 @@ function spawnObstacle() {
   obstacles.push(createObstacleFromKey(chosenKey));
 }
 
+// Helper to resolve the active Aseprite PNG sprite (returns null if no sprites exist)
+function getActiveHeroSprite() {
+  const runs = heroSprites.runFrames;
+  const hasRuns = runs.length > 0;
+
+  // 1. Sliding state -> hero-slide.png (fallback: run frame with slight tilt)
+  if (player.ducking && player.grounded) {
+    if (heroSprites.slide) {
+      return { img: heroSprites.slide, fallbackTilt: 0 };
+    }
+    if (hasRuns) {
+      return { img: runs[0], fallbackTilt: -0.35 };
+    }
+    if (heroSprites.idle) {
+      return { img: heroSprites.idle, fallbackTilt: -0.35 };
+    }
+    return null;
+  }
+
+  // 2. Jumping / Airborne state -> hero-jump.png (fallback: run frame)
+  if (!player.grounded) {
+    if (heroSprites.jump) {
+      return { img: heroSprites.jump, fallbackTilt: 0 };
+    }
+    if (hasRuns) {
+      const idx = Math.floor(frame * 0.18) % runs.length;
+      return { img: runs[idx], fallbackTilt: 0 };
+    }
+    if (heroSprites.idle) {
+      return { img: heroSprites.idle, fallbackTilt: 0 };
+    }
+    return null;
+  }
+
+  // 3. Standing / Countdown Idle state -> hero-idle.png (fallback: hero-run-1.png)
+  if (!playing || isCountingDown) {
+    if (heroSprites.idle) {
+      return { img: heroSprites.idle, fallbackTilt: 0 };
+    }
+    if (hasRuns) {
+      return { img: runs[0], fallbackTilt: 0 };
+    }
+    return null;
+  }
+
+  // 4. Running state -> loop all detected hero-run-*.png frames
+  if (hasRuns) {
+    const animSpeed = 0.16 + speed * 0.015;
+    const frameIndex = Math.floor(frame * animSpeed) % runs.length;
+    return { img: runs[frameIndex], fallbackTilt: 0 };
+  }
+
+  if (heroSprites.idle) {
+    return { img: heroSprites.idle, fallbackTilt: 0 };
+  }
+
+  return null;
+}
+
 function drawHero() {
   const targetSlide = player.ducking && player.grounded ? 1 : 0;
   player.slideProgress += (targetSlide - player.slideProgress) * 0.28;
@@ -1645,16 +1749,7 @@ function drawHero() {
   const sinC = Math.sin(cycle);
   const cosC = Math.cos(cycle);
 
-  const runBob = player.grounded && !player.ducking ? Math.abs(sinC) * 4.2 : 0;
-  const sprintLean =
-    player.grounded && !player.ducking
-      ? 0.09
-      : player.vy < 0
-      ? -0.05
-      : 0.06;
-  const slideLean = -0.14 * sp;
-  const y = player.y - runBob;
-
+  // Shadow underneath player
   const heightAboveGround = Math.max(0, groundY - (player.y + player.h));
   const shadowScale = Math.max(0.55, 1 - heightAboveGround / 140);
   const shadowWidth = (player.w * (0.62 + sp * 0.24)) * shadowScale;
@@ -1671,6 +1766,7 @@ function drawHero() {
   );
   ctx.fill();
 
+  // Slide dust puffs
   if (sp > 0.25 && player.grounded && playing) {
     for (let d = 0; d < 4; d++) {
       const p = ((frame * speed * 0.045 + d * 0.25) % 1);
@@ -1686,6 +1782,7 @@ function drawHero() {
     }
   }
 
+  // Running dust puffs
   if (player.grounded && !player.ducking && playing) {
     for (let d = 0; d < 3; d++) {
       const p = ((frame * speed * 0.035 + d * 0.34) % 1);
@@ -1700,6 +1797,47 @@ function drawHero() {
       }
     }
   }
+
+  // =========================================================
+  // RENDER ASEPRITE PNG SPRITE IF AVAILABLE
+  // =========================================================
+  const activeSprite = getActiveHeroSprite();
+  if (activeSprite && activeSprite.img) {
+    const img = activeSprite.img;
+    const isSliding = player.ducking && player.grounded;
+    const targetH = isSliding ? player.duckH + 4 : player.normalH + 6;
+    const aspect = img.naturalWidth / img.naturalHeight;
+    const drawH = targetH;
+    const drawW = Math.max(player.w, drawH * aspect);
+
+    // Anchor bottom-center of sprite directly onto player's feet (ground line)
+    const feetX = x + player.w * 0.5;
+    const feetY = player.y + player.h;
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false; // Keep Aseprite pixel art crisp
+    ctx.translate(feetX, feetY);
+    if (activeSprite.fallbackTilt !== 0) {
+      ctx.rotate(activeSprite.fallbackTilt);
+    }
+    ctx.scale(player.scaleX, player.scaleY);
+    ctx.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
+    ctx.restore();
+    return;
+  }
+
+  // =========================================================
+  // BACKUP PROCEDURAL PIXEL RENDER (IF NO PNG FOUND)
+  // =========================================================
+  const runBob = player.grounded && !player.ducking ? Math.abs(sinC) * 4.2 : 0;
+  const sprintLean =
+    player.grounded && !player.ducking
+      ? 0.09
+      : player.vy < 0
+      ? -0.05
+      : 0.06;
+  const slideLean = -0.14 * sp;
+  const y = player.y - runBob;
 
   ctx.save();
   const pivotX = x + player.w * 0.5;
@@ -1953,12 +2091,10 @@ function drawObstacle(ob) {
       ctx.strokeRect(x + 2, y + 2, w - 4, h - 4);
     }
   } else if (kind === 'fat_captain') {
-    // Sturdy wide legs
     ctx.fillStyle = '#111111';
     ctx.fillRect(x + 12, y + 44, 10, h - 44);
     ctx.fillRect(x + 32, y + 44, 10, h - 44);
 
-    // Wide round belly / jersey
     ctx.fillStyle = '#dc2626';
     ctx.strokeStyle = '#111111';
     ctx.lineWidth = 2;
@@ -1967,11 +2103,9 @@ function drawObstacle(ob) {
     ctx.fill();
     ctx.stroke();
 
-    // Jersey stripe
     ctx.fillStyle = '#facc15';
     ctx.fillRect(x + 4, y + 28, 46, 5);
 
-    // Chubby arm with Captain Armband ("C")
     ctx.fillStyle = '#f5cba7';
     ctx.beginPath();
     ctx.roundRect(x - 2, y + 20, 9, 16, 4);
@@ -1985,21 +2119,18 @@ function drawObstacle(ob) {
     ctx.textAlign = 'center';
     ctx.fillText('C', x + 2.5, y + 29.5);
 
-    // Round chubby face
     ctx.fillStyle = '#f5cba7';
     ctx.beginPath();
     ctx.arc(x + 27, y + 11, 10, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Sports cap
     ctx.fillStyle = '#1e3a8a';
     ctx.beginPath();
     ctx.arc(x + 27, y + 9, 10.2, Math.PI, 0);
     ctx.fill();
     ctx.fillRect(x + 14, y + 7, 15, 3);
 
-    // Eyes & confident smirk
     ctx.fillStyle = '#111111';
     ctx.fillRect(x + 21, y + 11, 3, 3);
     ctx.fillRect(x + 29, y + 11, 3, 3);
