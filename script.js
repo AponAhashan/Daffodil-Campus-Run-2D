@@ -5,39 +5,258 @@ const STORY_VIDEO_SRC = 'story.mp4';
 const STORY_AUDIO_SRC = 'story-audio.mp3';
 const MENU_BGM_SRC = 'menu-bgm.mp3';
 
+// Custom Level Complete & Game Over Sound Files (Put these in the same folder as index.html)
+const OUTCOME_SFX_FILES = {
+  levelComplete: ['level-complete.mp3', 'level-complete.wav', 'next.mp3'],
+  gameOver: ['game-over.mp3', 'game-over.wav', 'fail.mp3']
+};
+
 // ==========================================
-// ASEPRITE HERO SPRITE LOADER (UP TO 16 RUN FRAMES)
+// SMART SPRITE SHEET AUTO-SLICER & LOADER
 // ==========================================
-const MAX_RUN_FRAMES = 16; // Auto-detects hero-run-1.png up to hero-run-16.png
+const MAX_RUN_FRAMES = 16;
 const RUN_STRIDE_LENGTH = 115; // Higher value = slower, smoother frame animation speed
+const RUN_SHEET_CANDIDATES = [
+  'hero-run-sheet.png',
+  'hero-run-sheet.jpg',
+  'hero-run-sheet.jpeg',
+  'hero-run.png'
+];
+
 const heroSprites = {
-  runFrames: [],
+  runFrames: [], // Holds processed Canvas slices or Image elements
   idle: null,
   jump: null,
   slide: null
 };
 
-function loadOptionalSprite(src, onLoadSuccess) {
+function loadOptionalSprite(src, onLoadSuccess, onLoadError) {
   const img = new Image();
   img.src = src;
   img.addEventListener('load', () => {
     if (img.naturalWidth > 0) {
       onLoadSuccess(img);
+    } else if (onLoadError) {
+      onLoadError();
     }
   });
   img.addEventListener('error', () => {
-    // Missing sprite safely ignored; fallback handles rendering
+    if (onLoadError) onLoadError();
   });
 }
 
-// Auto-detect available hero-run-1.png, hero-run-2.png, ... hero-run-16.png
-const rawRunSlots = new Array(MAX_RUN_FRAMES).fill(null);
-for (let i = 1; i <= MAX_RUN_FRAMES; i++) {
-  loadOptionalSprite(`hero-run-${i}.png`, (img) => {
-    rawRunSlots[i - 1] = img;
-    heroSprites.runFrames = rawRunSlots.filter(Boolean);
+// Removes outer white background via flood-fill (keeps character's white body intact)
+// and automatically slices all horizontal sprite frames aligned to their feet
+function autoSliceSpriteSheet(img) {
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  if (!w || !h) return [];
+
+  const offscreen = document.createElement('canvas');
+  offscreen.width = w;
+  offscreen.height = h;
+  const octx = offscreen.getContext('2d', { willReadFrequently: true });
+  octx.drawImage(img, 0, 0);
+
+  let imgData;
+  try {
+    imgData = octx.getImageData(0, 0, w, h);
+  } catch (_) {
+    // Fallback equal split if pixel reading is restricted
+    const slices = [];
+    const frameW = Math.floor(w / 8);
+    for (let i = 0; i < 8; i++) {
+      const fCanvas = document.createElement('canvas');
+      fCanvas.width = frameW;
+      fCanvas.height = h;
+      fCanvas.getContext('2d').drawImage(img, i * frameW, 0, frameW, h, 0, 0, frameW, h);
+      slices.push(fCanvas);
+    }
+    return slices;
+  }
+
+  const data = imgData.data;
+  const totalPixels = w * h;
+  const visited = new Uint8Array(totalPixels);
+
+  const isBackgroundWhite = (idx) => {
+    const p = idx * 4;
+    const a = data[p + 3];
+    if (a < 30) return true;
+    return data[p] > 232 && data[p + 1] > 232 && data[p + 2] > 232;
+  };
+
+  // BFS Flood-fill from all 4 edges to strip outer white background cleanly
+  const queue = new Int32Array(totalPixels);
+  let head = 0;
+  let tail = 0;
+
+  const enqueueIfBg = (x, y) => {
+    const idx = y * w + x;
+    if (!visited[idx] && isBackgroundWhite(idx)) {
+      visited[idx] = 1;
+      data[idx * 4 + 3] = 0;
+      queue[tail++] = idx;
+    }
+  };
+
+  for (let x = 0; x < w; x++) {
+    enqueueIfBg(x, 0);
+    enqueueIfBg(x, h - 1);
+  }
+  for (let y = 0; y < h; y++) {
+    enqueueIfBg(0, y);
+    enqueueIfBg(w - 1, y);
+  }
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const x = idx % w;
+    const y = (idx - x) / w;
+    if (x > 0) enqueueIfBg(x - 1, y);
+    if (x < w - 1) enqueueIfBg(x + 1, y);
+    if (y > 0) enqueueIfBg(x, y - 1);
+    if (y < h - 1) enqueueIfBg(x, y + 1);
+  }
+
+  // Soften anti-aliased white halo pixels along character edges
+  for (let i = 0; i < totalPixels; i++) {
+    if (visited[i]) continue;
+    const p = i * 4;
+    if (data[p + 3] > 0 && data[p] > 235 && data[p + 1] > 235 && data[p + 2] > 235) {
+      const x = i % w;
+      const y = (i - x) / w;
+      const touchesBg =
+        (x > 0 && visited[i - 1]) ||
+        (x < w - 1 && visited[i + 1]) ||
+        (y > 0 && visited[i - w]) ||
+        (y < h - 1 && visited[i + w]);
+      if (touchesBg) {
+        data[p + 3] = 0;
+      }
+    }
+  }
+
+  octx.putImageData(imgData, 0, 0);
+
+  // Detect horizontal character bounding boxes (columns with opaque pixels)
+  const colHasPixel = new Uint8Array(w);
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      if (data[(y * w + x) * 4 + 3] > 40) {
+        colHasPixel[x] = 1;
+        break;
+      }
+    }
+  }
+
+  let segments = [];
+  let inSeg = false;
+  let segStart = 0;
+  for (let x = 0; x < w; x++) {
+    if (colHasPixel[x] && !inSeg) {
+      inSeg = true;
+      segStart = x;
+    } else if (!colHasPixel[x] && inSeg) {
+      inSeg = false;
+      if (x - segStart >= 12) {
+        segments.push({ x1: segStart, x2: x - 1 });
+      }
+    }
+  }
+  if (inSeg && w - segStart >= 12) {
+    segments.push({ x1: segStart, x2: w - 1 });
+  }
+
+  // Fallback to 8 equal columns if characters touch slightly in the sheet
+  if (segments.length < 2) {
+    segments = [];
+    const step = w / 8;
+    for (let i = 0; i < 8; i++) {
+      segments.push({ x1: Math.floor(i * step), x2: Math.floor((i + 1) * step) - 1 });
+    }
+  }
+
+  // Find vertical bounds for each frame and align all frames to a unified ground baseline
+  const boxes = segments.map((seg) => {
+    let minY = h;
+    let maxY = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = seg.x1; x <= seg.x2; x++) {
+        if (data[(y * w + x) * 4 + 3] > 40) {
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (minY > maxY) {
+      minY = 0;
+      maxY = h - 1;
+    }
+    return { x1: seg.x1, x2: seg.x2, y1: minY, y2: maxY };
   });
+
+  // Use maximum frame dimensions so every frame shares exact scale & ground line
+  let maxBoxW = 1;
+  let maxBoxH = 1;
+  for (const b of boxes) {
+    maxBoxW = Math.max(maxBoxW, b.x2 - b.x1 + 1);
+    maxBoxH = Math.max(maxBoxH, b.y2 - b.y1 + 1);
+  }
+
+  const slices = boxes.map((b) => {
+    const bw = b.x2 - b.x1 + 1;
+    const bh = b.y2 - b.y1 + 1;
+    const fCanvas = document.createElement('canvas');
+    fCanvas.width = maxBoxW;
+    fCanvas.height = maxBoxH;
+    const fctx = fCanvas.getContext('2d');
+    fctx.imageSmoothingEnabled = false;
+    // Center horizontally & snap feet to the bottom edge for smooth ground contact
+    const destX = Math.floor((maxBoxW - bw) / 2);
+    const destY = maxBoxH - bh;
+    fctx.drawImage(offscreen, b.x1, b.y1, bw, bh, destX, destY, bw, bh);
+    return fCanvas;
+  });
+
+  return slices;
 }
+
+function loadIndividualRunFrames() {
+  const rawRunSlots = new Array(MAX_RUN_FRAMES).fill(null);
+  for (let i = 1; i <= MAX_RUN_FRAMES; i++) {
+    loadOptionalSprite(`hero-run-${i}.png`, (img) => {
+      if (heroSprites.sheetLoaded) return;
+      rawRunSlots[i - 1] = img;
+      heroSprites.runFrames = rawRunSlots.filter(Boolean);
+    });
+  }
+}
+
+function tryLoadRunSheet(index = 0) {
+  if (index >= RUN_SHEET_CANDIDATES.length) {
+    loadIndividualRunFrames();
+    return;
+  }
+  loadOptionalSprite(
+    RUN_SHEET_CANDIDATES[index],
+    (img) => {
+      const sliced = autoSliceSpriteSheet(img);
+      if (sliced.length > 0) {
+        heroSprites.sheetLoaded = true;
+        heroSprites.runFrames = sliced;
+      } else {
+        tryLoadRunSheet(index + 1);
+      }
+    },
+    () => {
+      tryLoadRunSheet(index + 1);
+    }
+  );
+}
+
+// Start by checking for single 8-frame sprite sheet (hero-run-sheet.png / .jpg)
+tryLoadRunSheet(0);
 
 loadOptionalSprite('hero-idle.png', (img) => {
   heroSprites.idle = img;
@@ -175,6 +394,50 @@ Object.entries(OBSTACLE_SFX_FILES).forEach(([key, src]) => {
     obstacleSfxCache[key].valid = false;
   });
 });
+
+// Preload Level Complete & Game Over SFX with candidate fallback (.mp3 / .wav)
+const outcomeSfxCache = {};
+Object.entries(OUTCOME_SFX_FILES).forEach(([key, candidates]) => {
+  const list = Array.isArray(candidates) ? candidates : [candidates];
+  outcomeSfxCache[key] = { audio: null, ready: false };
+
+  function tryCandidate(idx) {
+    if (idx >= list.length) return;
+    const src = list[idx];
+    const audio = new Audio(src);
+    audio.preload = 'auto';
+    audio.volume = 1.0;
+
+    const onReady = () => {
+      if (!outcomeSfxCache[key].ready) {
+        outcomeSfxCache[key] = { audio, ready: true };
+      }
+    };
+
+    audio.addEventListener('canplaythrough', onReady, { once: true });
+    audio.addEventListener('loadedmetadata', onReady, { once: true });
+    audio.addEventListener('error', () => tryCandidate(idx + 1), { once: true });
+  }
+
+  tryCandidate(0);
+});
+
+function playOutcomeSfx(key) {
+  const entry = outcomeSfxCache[key];
+  if (!entry || !entry.ready || !entry.audio) return false;
+
+  try {
+    const sfxInstance = entry.audio.cloneNode();
+    sfxInstance.volume = 1.0;
+    const playPromise = sfxInstance.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {});
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 
 function getLevelConfig(level) {
   return LEVELS_CONFIG.find((l) => l.level === level) || LEVELS_CONFIG[0];
@@ -383,7 +646,7 @@ function playJumpSound() {
     osc.start(now);
     subOsc.start(now);
     osc.stop(now + 0.23);
-    subOsc.stop(now + 0.23);
+    osc.stop(now + 0.23);
   });
 }
 
@@ -415,6 +678,50 @@ function playSlideSound() {
     punchOsc.start(now);
     osc.stop(now + 0.22);
     punchOsc.stop(now + 0.16);
+  });
+}
+
+function playLevelCompleteSound() {
+  if (playOutcomeSfx('levelComplete')) return;
+  runWithUnlockedAudio((ctxAudio) => {
+    const now = ctxAudio.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, idx) => {
+      const osc = ctxAudio.createOscillator();
+      const gain = ctxAudio.createGain();
+      const startT = now + idx * 0.09;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, startT);
+      gain.gain.setValueAtTime(0.001, startT);
+      gain.gain.linearRampToValueAtTime(0.28, startT + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, startT + 0.22);
+      osc.connect(gain);
+      gain.connect(ctxAudio.destination);
+      osc.start(startT);
+      osc.stop(startT + 0.23);
+    });
+  });
+}
+
+function playGameOverSound() {
+  if (playOutcomeSfx('gameOver')) return;
+  runWithUnlockedAudio((ctxAudio) => {
+    const now = ctxAudio.currentTime;
+    const notes = [349.23, 311.13, 277.18, 220.0];
+    notes.forEach((freq, idx) => {
+      const osc = ctxAudio.createOscillator();
+      const gain = ctxAudio.createGain();
+      const startT = now + idx * 0.11;
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, startT);
+      gain.gain.setValueAtTime(0.001, startT);
+      gain.gain.linearRampToValueAtTime(0.26, startT + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, startT + 0.24);
+      osc.connect(gain);
+      gain.connect(ctxAudio.destination);
+      osc.start(startT);
+      osc.stop(startT + 0.25);
+    });
   });
 }
 
@@ -1686,9 +1993,15 @@ function spawnObstacle() {
 // REALISTIC RUN CYCLE & SPRITE RESOLVER
 // =========================================================
 function getRunFrameIndex(totalFrames) {
-  // Uses RUN_STRIDE_LENGTH (115px) for a slower, natural frame transition speed
   const cycleProgress = (runDistance % RUN_STRIDE_LENGTH) / RUN_STRIDE_LENGTH;
   return Math.floor(cycleProgress * totalFrames) % totalFrames;
+}
+
+function getSpriteSize(sprite) {
+  return {
+    w: sprite.naturalWidth || sprite.width || 38,
+    h: sprite.naturalHeight || sprite.height || 56
+  };
 }
 
 function getActiveHeroSprite() {
@@ -1709,14 +2022,14 @@ function getActiveHeroSprite() {
     return null;
   }
 
-  // 2. Jumping / Airborne state -> hero-jump.png (fallback: mid-stride run frame)
+  // 2. Jumping / Airborne state -> hero-jump.png (fallback: airborne stride frame #4)
   if (!player.grounded) {
     if (heroSprites.jump) {
       return { img: heroSprites.jump, fallbackTilt: 0, isRunning: false };
     }
     if (hasRuns) {
-      const airIdx = runs.length > 1 ? 1 : 0;
-      return { img: runs[airIdx], fallbackTilt: player.vy < 0 ? -0.06 : 0.06, isRunning: false };
+      const airIdx = runs.length >= 4 ? 3 : runs.length > 1 ? 1 : 0;
+      return { img: runs[airIdx], fallbackTilt: player.vy < 0 ? -0.05 : 0.05, isRunning: false };
     }
     if (heroSprites.idle) {
       return { img: heroSprites.idle, fallbackTilt: 0, isRunning: false };
@@ -1724,7 +2037,7 @@ function getActiveHeroSprite() {
     return null;
   }
 
-  // 3. Standing / Countdown Idle state -> hero-idle.png (fallback: hero-run-1.png)
+  // 3. Standing / Countdown Idle state -> hero-idle.png (fallback: contact frame #1)
   if (!playing || isCountingDown) {
     if (heroSprites.idle) {
       return { img: heroSprites.idle, fallbackTilt: 0, isRunning: false };
@@ -1735,7 +2048,7 @@ function getActiveHeroSprite() {
     return null;
   }
 
-  // 4. Running state -> loop all detected hero-run-1..16.png frames smoothly
+  // 4. Running state -> smoothly cycle through all 8 sliced frames
   if (hasRuns) {
     const frameIndex = getRunFrameIndex(runs.length);
     return { img: runs[frameIndex], fallbackTilt: 0, isRunning: true };
@@ -1761,11 +2074,10 @@ function drawHero() {
   const sinC = Math.sin(stridePhase);
   const cosC = Math.cos(stridePhase);
 
-  // Realistic vertical bounce on each footstep
   const isActivelyRunning = playing && !isCountingDown && player.grounded && !player.ducking;
-  const strideBob = isActivelyRunning ? Math.abs(Math.sin(stridePhase)) * 2.2 : 0;
+  const strideBob = isActivelyRunning ? Math.abs(Math.sin(stridePhase)) * 1.8 : 0;
 
-  // Dynamic ground shadow (stretches & shrinks slightly with stride & jump height)
+  // Dynamic ground shadow
   const heightAboveGround = Math.max(0, groundY - (player.y + player.h));
   const strideShadowPulse = isActivelyRunning ? 1 - Math.abs(sinC) * 0.12 : 1;
   const shadowScale = Math.max(0.5, (1 - heightAboveGround / 145) * strideShadowPulse);
@@ -1817,28 +2129,27 @@ function drawHero() {
   }
 
   // =========================================================
-  // RENDER ASEPRITE PNG SPRITE IF AVAILABLE
+  // RENDER AUTO-SLICED SPRITE SHEET OR PNG SPRITE
   // =========================================================
   const activeSprite = getActiveHeroSprite();
   if (activeSprite && activeSprite.img) {
     const img = activeSprite.img;
+    const { w: natW, h: natH } = getSpriteSize(img);
     const isSliding = player.ducking && player.grounded;
-    const targetH = isSliding ? player.duckH + 4 : player.normalH + 6;
-    const aspect = img.naturalWidth / img.naturalHeight;
+    const targetH = isSliding ? player.duckH + 4 : player.normalH + 8;
+    const aspect = natW / natH;
     const drawH = targetH;
     const drawW = Math.max(player.w, drawH * aspect);
 
-    // Anchor bottom-center of sprite onto ground line with subtle natural stride bob
     const feetX = x + player.w * 0.5;
-    const feetY = player.y + player.h - strideBob * 0.5;
+    const feetY = player.y + player.h - strideBob * 0.45;
 
-    // Subtle forward sprint lean based on running speed
     const dynamicLean = activeSprite.isRunning
-      ? Math.min(0.06, 0.02 + (speed - 3.8) * 0.012)
+      ? Math.min(0.055, 0.018 + (speed - 3.8) * 0.01)
       : activeSprite.fallbackTilt;
 
     ctx.save();
-    ctx.imageSmoothingEnabled = false; // Keep Aseprite pixel art crisp
+    ctx.imageSmoothingEnabled = false;
     ctx.translate(feetX, feetY);
     if (dynamicLean !== 0) {
       ctx.rotate(dynamicLean);
@@ -1850,7 +2161,7 @@ function drawHero() {
   }
 
   // =========================================================
-  // UPGRADED REALISTIC BACKUP PIXEL RENDER (IF NO PNG FOUND)
+  // BACKUP PIXEL RENDER (IF NO SPRITE SHEET OR PNG FOUND)
   // =========================================================
   const runBob = isActivelyRunning ? Math.abs(sinC) * 3.4 : 0;
   const sprintLean =
@@ -1918,7 +2229,6 @@ function drawHero() {
     return;
   }
 
-  // Articulated 2-joint legs & swinging arms for realistic stride
   const hipX = x + 18;
   const hipY = y + 36;
   const thighLen = 10.5;
@@ -1949,7 +2259,6 @@ function drawHero() {
     ctx.lineTo(footX, footY);
     ctx.stroke();
 
-    // Sneaker
     ctx.fillStyle = shoeColor;
     ctx.strokeStyle = '#111111';
     ctx.lineWidth = 1.4;
@@ -1962,16 +2271,13 @@ function drawHero() {
   const leftPhase = player.grounded ? stridePhase : 0.45;
   const rightPhase = player.grounded ? stridePhase + Math.PI : -0.55;
 
-  // Back leg
   drawArticulatedLeg(rightPhase, '#cbd5e1', '#94a3b8');
 
-  // Backpack
   ctx.fillStyle = '#111111';
   ctx.beginPath();
   ctx.roundRect(x - 6, y + 18, 11, 18, 4);
   ctx.fill();
 
-  // Torso
   ctx.strokeStyle = '#111111';
   ctx.lineWidth = 1.8;
   ctx.fillStyle = '#ffffff';
@@ -1980,14 +2286,11 @@ function drawHero() {
   ctx.fill();
   ctx.stroke();
 
-  // Backpack strap
   ctx.fillStyle = '#111111';
   ctx.fillRect(x + 8, y + 18, 4.5, 18);
 
-  // Front leg
   drawArticulatedLeg(leftPhase, '#f8fafc', '#dc2626');
 
-  // Swinging front arm (counter-phase to front leg)
   const shoulderX = x + 17;
   const shoulderY = y + 21;
   const armAngle = player.grounded ? -Math.sin(leftPhase) * 0.65 : -0.4;
@@ -2013,7 +2316,6 @@ function drawHero() {
   ctx.lineTo(handX, handY);
   ctx.stroke();
 
-  // Head
   const headY = y + 10.5 - cosC * 0.9;
   ctx.strokeStyle = '#111111';
   ctx.lineWidth = 1.8;
@@ -2597,6 +2899,7 @@ function hits(a, b) {
 
 function handleLevelComplete() {
   stopGameplay();
+  playLevelCompleteSound();
   const cfg = getLevelConfig(currentLevel);
   if (!completedLevels.includes(currentLevel)) {
     completedLevels.push(currentLevel);
@@ -2623,6 +2926,7 @@ function handleLevelComplete() {
 
 function handleCaught(reason) {
   stopGameplay();
+  playGameOverSound();
   failReasonEl.textContent = reason;
   failTimeInfoEl.textContent = `Time left: ${Math.max(0, Math.ceil(remainingSeconds))}s`;
   gameOverModal.classList.add('active');
