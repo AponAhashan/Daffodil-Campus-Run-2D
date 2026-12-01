@@ -292,7 +292,7 @@ const LEVELS_CONFIG = [
     bgImage: 'level-1.jpg',
     mapX: 33.5,
     mapY: 85,
-    obstacles: ['Guard mama', 'teacher', 'Announcement', 'Dogs', 'Bashh']
+    obstacles: ['Guard mama', 'Student Counselor', 'Announcement', 'Dogs', 'Bashh']
   },
   {
     level: 2,
@@ -1623,11 +1623,11 @@ function createObstacleFromKey(key) {
         w: 38,
         h: 64
       };
-    case 'teacher':
+    case 'Student Counselor':
       return {
-        kind: 'teacher',
-        label: 'teacher',
-        reason: 'Angry teacher caught you!',
+        kind: 'counselor',
+        label: 'Student Counselor',
+        reason: 'Stopped by the Student Counselor for a quick counseling session!',
         x: spawnX,
         y: groundY - 64,
         w: 38,
@@ -2737,12 +2737,19 @@ function drawObstacle(ob) {
     ctx.fillRect(x + 13, y + 26, 5, 12 + legSwing);
     ctx.fillRect(x + 30, y + 26, 5, 12 - legSwing);
     ctx.fillRect(x + 5, y + 9, 3, 3);
-  } else if (kind === 'teacher' || kind === 'professor' || kind === 'engineer') {
+  } else if (kind === 'counselor' || kind === 'teacher' || kind === 'professor' || kind === 'engineer') {
     ctx.fillStyle = '#111111';
     ctx.fillRect(x + 7, y + 42, 8, h - 42);
     ctx.fillRect(x + 22, y + 42, 8, h - 42);
 
-    ctx.fillStyle = kind === 'professor' ? '#1e3a8a' : kind === 'engineer' ? '#0f766e' : '#374151';
+    ctx.fillStyle =
+      kind === 'counselor'
+        ? '#4338ca'
+        : kind === 'professor'
+        ? '#1e3a8a'
+        : kind === 'engineer'
+        ? '#0f766e'
+        : '#374151';
     ctx.fillRect(x + 4, y + 19, 30, 24);
 
     ctx.fillStyle = '#f5cba7';
