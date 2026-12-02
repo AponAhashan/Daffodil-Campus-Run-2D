@@ -4,6 +4,7 @@ const STEP_SECONDS = 15; // +15s per level
 const STORY_VIDEO_SRC = 'story.mp4';
 const STORY_AUDIO_SRC = 'story-audio.mp3';
 const MENU_BGM_SRC = 'menu-bgm.mp3';
+const TUTORIAL_IMAGE_SRC = 'tutorial.png';
 
 // Custom Level Complete & Game Over Sound Files (Put these in the same folder as index.html)
 const OUTCOME_SFX_FILES = {
@@ -467,6 +468,7 @@ try {
 }
 let focusedLevelOnMap = unlockedLevel;
 let hasWatchedStory = localStorage.getItem('campus_run_story_watched') === 'true';
+let hasSeenControlsTutorial = localStorage.getItem('campus_run_tutorial_seen') === 'true';
 
 function saveProgress() {
   localStorage.setItem('campus_run_unlocked', String(unlockedLevel));
@@ -476,6 +478,11 @@ function saveProgress() {
 function markStoryWatched() {
   hasWatchedStory = true;
   localStorage.setItem('campus_run_story_watched', 'true');
+}
+
+function markTutorialSeen() {
+  hasSeenControlsTutorial = true;
+  localStorage.setItem('campus_run_tutorial_seen', 'true');
 }
 
 // Screens & Elements
@@ -501,6 +508,12 @@ const creditsScreen = document.getElementById('creditsScreen');
 const creditItems = Array.from(document.querySelectorAll('.credit-item'));
 const levelScreen = document.getElementById('levelScreen');
 const gameScreen = document.getElementById('gameScreen');
+
+const tutorialOverlay = document.getElementById('tutorialOverlay');
+const tutorialCustomImg = document.getElementById('tutorialCustomImg');
+const tutorialFallbackGuide = document.getElementById('tutorialFallbackGuide');
+const tutorialOkBtn = document.getElementById('tutorialOkBtn');
+
 const countdownOverlay = document.getElementById('countdownOverlay');
 const countdownNumberEl = document.getElementById('countdownNumber');
 const gameFinaleScreen = document.getElementById('gameFinaleScreen');
@@ -547,6 +560,23 @@ let finaleTimers = [];
 let screenTransitionTimer = null;
 let countdownTimers = [];
 let isCountingDown = false;
+let isTutorialOpen = false;
+let tutorialShowTimer = null;
+
+// Setup optional tutorial.png vs built-in visual card
+if (tutorialCustomImg && tutorialFallbackGuide) {
+  tutorialCustomImg.addEventListener('load', () => {
+    if (tutorialCustomImg.naturalWidth > 0) {
+      tutorialCustomImg.classList.remove('hidden');
+      tutorialFallbackGuide.classList.add('hidden');
+    }
+  });
+  tutorialCustomImg.addEventListener('error', () => {
+    tutorialCustomImg.classList.add('hidden');
+    tutorialFallbackGuide.classList.remove('hidden');
+  });
+  tutorialCustomImg.src = TUTORIAL_IMAGE_SRC;
+}
 
 // Sound Effects (Web Audio API)
 let audioCtx = null;
@@ -646,7 +676,7 @@ function playJumpSound() {
     osc.start(now);
     subOsc.start(now);
     osc.stop(now + 0.23);
-    osc.stop(now + 0.23);
+    subOsc.stop(now + 0.23);
   });
 }
 
@@ -1375,6 +1405,17 @@ const player = {
   scaleY: 1
 };
 
+function clearTutorialOverlay() {
+  isTutorialOpen = false;
+  if (tutorialShowTimer) {
+    clearTimeout(tutorialShowTimer);
+    tutorialShowTimer = null;
+  }
+  if (tutorialOverlay) {
+    tutorialOverlay.classList.remove('active');
+  }
+}
+
 function clearCountdown() {
   isCountingDown = false;
   countdownTimers.forEach((t) => clearTimeout(t));
@@ -1389,6 +1430,7 @@ function clearCountdown() {
 
 function stopGameplay() {
   playing = false;
+  clearTutorialOverlay();
   clearCountdown();
   if (rafId) {
     cancelAnimationFrame(rafId);
@@ -1404,6 +1446,41 @@ function renderIdleLevelPreview() {
   drawMotionGroundAndAccents();
   drawHero();
   ctx.restore();
+}
+
+function openFirstTimeTutorial() {
+  clearTutorialOverlay();
+  isTutorialOpen = true;
+  renderIdleLevelPreview();
+
+  tutorialShowTimer = setTimeout(() => {
+    if (!isTutorialOpen) return;
+    if (tutorialOverlay) {
+      tutorialOverlay.classList.add('active');
+    }
+  }, 80);
+}
+
+function closeTutorialAndStartCountdown() {
+  if (!isTutorialOpen) return;
+  markTutorialSeen();
+  ensureAudioContext();
+  isTutorialOpen = false;
+
+  if (tutorialOverlay) {
+    tutorialOverlay.classList.remove('active');
+  }
+
+  setTimeout(() => {
+    beginLevelCountdown();
+  }, 260);
+}
+
+if (tutorialOkBtn) {
+  tutorialOkBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeTutorialAndStartCountdown();
+  });
 }
 
 function beginLevelCountdown() {
@@ -1486,7 +1563,11 @@ function startLevel(lvl) {
   player.scaleX = 1;
   player.scaleY = 1;
 
-  beginLevelCountdown();
+  if (!hasSeenControlsTutorial) {
+    openFirstTimeTutorial();
+  } else {
+    beginLevelCountdown();
+  }
 }
 
 const jumpBtn = document.getElementById('jumpBtn');
@@ -1495,7 +1576,7 @@ const leftTouchZone = document.getElementById('leftTouchZone');
 const rightTouchZone = document.getElementById('rightTouchZone');
 
 function jump() {
-  if (!playing || isCountingDown) return;
+  if (!playing || isCountingDown || isTutorialOpen) return;
   if (player.grounded) {
     player.ducking = false;
     player.slideProgress = 0;
@@ -1510,7 +1591,7 @@ function jump() {
 }
 
 function setDuck(active) {
-  if (!playing || isCountingDown) return;
+  if (!playing || isCountingDown || isTutorialOpen) return;
   if (active && player.grounded) {
     if (!player.ducking) {
       playSlideSound();
@@ -1601,13 +1682,34 @@ bindJumpControl(rightTouchZone);
 bindSlideControl(duckBtn);
 bindSlideControl(leftTouchZone);
 
+// Computer Controls: A = SLIDE, D = JUMP (plus Enter/Space to close tutorial)
 window.addEventListener('keydown', (e) => {
+  if (isTutorialOpen) {
+    if (e.code === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
+      closeTutorialAndStartCountdown();
+    }
+    return;
+  }
+
   if (!playing || isCountingDown) return;
-  if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') jump();
-  if (e.code === 'ArrowDown' || e.code === 'KeyS') setDuck(true);
+
+  if (e.code === 'KeyD' || e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+    if (jumpBtn) jumpBtn.classList.add('active-press');
+    jump();
+  }
+  if (e.code === 'KeyA' || e.code === 'ArrowDown' || e.code === 'KeyS') {
+    setDuck(true);
+  }
 });
+
 window.addEventListener('keyup', (e) => {
-  if (e.code === 'ArrowDown' || e.code === 'KeyS') setDuck(false);
+  if (e.code === 'KeyD' || e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+    if (jumpBtn) jumpBtn.classList.remove('active-press');
+  }
+  if (e.code === 'KeyA' || e.code === 'ArrowDown' || e.code === 'KeyS') {
+    setDuck(false);
+  }
 });
 
 function createObstacleFromKey(key) {
@@ -1648,7 +1750,7 @@ function createObstacleFromKey(key) {
         kind: 'slide_box',
         label: 'Announcement',
         accent: '#ef4444',
-        reason: 'Hit by Announcement! Hold SLIDE to pass under.',
+        reason: 'Hit by Announcement! Hold SLIDE (A) to pass under.',
         x: spawnX,
         y: groundY - 62,
         w: 118,
@@ -1679,7 +1781,7 @@ function createObstacleFromKey(key) {
         kind: 'slide_box',
         label: 'Assignment',
         accent: '#f59e0b',
-        reason: 'Hit by Assignment! Hold SLIDE to pass under.',
+        reason: 'Hit by Assignment! Hold SLIDE (A) to pass under.',
         x: spawnX,
         y: groundY - 62,
         w: 102,
@@ -1690,7 +1792,7 @@ function createObstacleFromKey(key) {
         return {
           kind: 'girls_high_jump',
           label: 'Girls',
-          reason: 'Hit by jumping Girls! Hold SLIDE to pass under.',
+          reason: 'Hit by jumping Girls! Hold SLIDE (A) to pass under.',
           x: spawnX,
           y: groundY - 76,
           w: 42,
@@ -1722,7 +1824,7 @@ function createObstacleFromKey(key) {
         kind: 'slide_box',
         label: 'Project',
         accent: '#06b6d4',
-        reason: 'Hit by a big Project box! Hold SLIDE to pass under.',
+        reason: 'Hit by a big Project box! Hold SLIDE (A) to pass under.',
         x: spawnX,
         y: groundY - 62,
         w: 114,
@@ -1742,7 +1844,7 @@ function createObstacleFromKey(key) {
       return {
         kind: 'dancers_high_jump',
         label: 'Dancers',
-        reason: 'Hit by jumping Dancers! Hold SLIDE to cross under.',
+        reason: 'Hit by jumping Dancers! Hold SLIDE (A) to cross under.',
         x: spawnX,
         y: groundY - 76,
         w: 58,
@@ -1753,7 +1855,7 @@ function createObstacleFromKey(key) {
       return {
         kind: 'singer_jump',
         label: 'Band Singer',
-        reason: 'Hit by jumping Band Singer! Hold SLIDE to go under.',
+        reason: 'Hit by jumping Band Singer! Hold SLIDE (A) to go under.',
         x: spawnX,
         y: groundY - 64,
         w: 38,
@@ -1804,7 +1906,7 @@ function createObstacleFromKey(key) {
       return {
         kind: 'footballer_ball',
         label: 'Footballer',
-        reason: 'Hit by a fast ball! Hold SLIDE to pass under.',
+        reason: 'Hit by a fast ball! Hold SLIDE (A) to pass under.',
         x: spawnX,
         y: groundY - 60,
         w: 42,
@@ -1824,7 +1926,7 @@ function createObstacleFromKey(key) {
       return {
         kind: 'dudhvaat_rush',
         label: 'dudhvaat',
-        reason: 'Rushed by dudhvaat! JUMP to cross it.',
+        reason: 'Rushed by dudhvaat! JUMP (D) to cross it.',
         x: spawnX,
         y: groundY - 52,
         w: 40,
@@ -1856,7 +1958,7 @@ function createObstacleFromKey(key) {
         kind: 'slide_box',
         label: 'Exams',
         accent: '#e11d48',
-        reason: 'Hit by long Exams box! Hold SLIDE to cross.',
+        reason: 'Hit by long Exams box! Hold SLIDE (A) to cross.',
         x: spawnX,
         y: groundY - 62,
         w: 144,
@@ -1876,7 +1978,7 @@ function createObstacleFromKey(key) {
       return {
         kind: 'officers_high_jump',
         label: 'Hall Officers',
-        reason: 'Hit by jumping Hall Officers! Hold SLIDE to pass under.',
+        reason: 'Hit by jumping Hall Officers! Hold SLIDE (A) to pass under.',
         x: spawnX,
         y: groundY - 76,
         w: 44,
@@ -1888,7 +1990,7 @@ function createObstacleFromKey(key) {
         kind: 'slide_box',
         label: 'Complain',
         accent: '#dc2626',
-        reason: 'Hit by Complain box! Hold SLIDE to pass under.',
+        reason: 'Hit by Complain box! Hold SLIDE (A) to pass under.',
         x: spawnX,
         y: groundY - 62,
         w: 104,
@@ -1929,7 +2031,7 @@ function createObstacleFromKey(key) {
         kind: 'slide_box',
         label: 'Bashh',
         accent: '#b45309',
-        reason: 'Got Bashh! Hold SLIDE to cross under the long box.',
+        reason: 'Got Bashh! Hold SLIDE (A) to cross under the long box.',
         x: spawnX,
         y: groundY - 62,
         w: 142,
@@ -1939,7 +2041,7 @@ function createObstacleFromKey(key) {
       return {
         kind: 'boroapu_high_jump',
         label: 'Boro Apu',
-        reason: 'Hit by jumping Boro Apu! Hold SLIDE to go under.',
+        reason: 'Hit by jumping Boro Apu! Hold SLIDE (A) to go under.',
         x: spawnX,
         y: groundY - 76,
         w: 40,
@@ -1960,7 +2062,7 @@ function createObstacleFromKey(key) {
       return {
         kind: 'dog_run',
         label: 'Dogs',
-        reason: 'Chased by running Dogs! JUMP to cross.',
+        reason: 'Chased by running Dogs! JUMP (D) to cross.',
         x: spawnX,
         y: groundY - 38,
         w: 44,
@@ -2038,7 +2140,7 @@ function getActiveHeroSprite() {
   }
 
   // 3. Standing / Countdown Idle state -> hero-idle.png (fallback: contact frame #1)
-  if (!playing || isCountingDown) {
+  if (!playing || isCountingDown || isTutorialOpen) {
     if (heroSprites.idle) {
       return { img: heroSprites.idle, fallbackTilt: 0, isRunning: false };
     }
@@ -2074,7 +2176,7 @@ function drawHero() {
   const sinC = Math.sin(stridePhase);
   const cosC = Math.cos(stridePhase);
 
-  const isActivelyRunning = playing && !isCountingDown && player.grounded && !player.ducking;
+  const isActivelyRunning = playing && !isCountingDown && !isTutorialOpen && player.grounded && !player.ducking;
   const strideBob = isActivelyRunning ? Math.abs(Math.sin(stridePhase)) * 1.8 : 0;
 
   // Dynamic ground shadow

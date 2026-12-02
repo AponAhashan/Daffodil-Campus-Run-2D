@@ -25,13 +25,11 @@
       <!-- Center Circle Sound Icon + Label -->
       <div id="centerStoryTrigger" class="story-center-trigger">
         <button id="centerStorySoundBtn" class="story-center-circle-btn" type="button" aria-label="Tap to watch story">
-          <!-- Sound On SVG -->
           <svg id="centerIconSoundOn" viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
             <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
             <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
           </svg>
-          <!-- Sound Off SVG -->
           <svg id="centerIconSoundOff" class="hidden" viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
             <line x1="23" y1="9" x2="17" y2="15"></line>
@@ -43,13 +41,11 @@
 
       <div class="story-top-actions">
         <button id="muteToggleBtn" class="story-icon-btn" type="button" aria-label="Toggle Sound">
-          <!-- Sound On SVG -->
           <svg id="iconSoundOn" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
             <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
             <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
           </svg>
-          <!-- Sound Off SVG -->
           <svg id="iconSoundOff" class="hidden" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
             <line x1="23" y1="9" x2="17" y2="15"></line>
@@ -142,6 +138,53 @@
         <div class="canvas-controls">
           <button id="duckBtn" class="ctrl-btn circle-ctrl" type="button">SLIDE</button>
           <button id="jumpBtn" class="ctrl-btn circle-ctrl primary" type="button">JUMP</button>
+        </div>
+
+        <!-- 1st-Time Controls Tutorial Overlay (Before Countdown) -->
+        <div id="tutorialOverlay" class="tutorial-overlay" aria-modal="true" role="dialog">
+          <div class="tutorial-card">
+            <!-- Custom image tutorial.png if placed in folder -->
+            <img id="tutorialCustomImg" src="tutorial.png" alt="Game Controls Tutorial" class="tutorial-custom-img hidden" />
+
+            <!-- Built-in visual guide fallback (shown automatically if tutorial.png is absent) -->
+            <div id="tutorialFallbackGuide" class="tutorial-visual-box">
+              <div class="tut-header">HOW TO PLAY</div>
+
+              <div class="tut-section">
+                <span class="tut-device-badge">MOBILE CONTROLS</span>
+                <div class="tut-grid">
+                  <div class="tut-control-item">
+                    <span class="tut-circle-icon">SLIDE</span>
+                    <p>Tap &amp; Hold Left Side / <strong>SLIDE</strong></p>
+                  </div>
+                  <div class="tut-control-item">
+                    <span class="tut-circle-icon primary">JUMP</span>
+                    <p>Tap Right Side / <strong>JUMP</strong></p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="tut-divider"></div>
+
+              <div class="tut-section">
+                <span class="tut-device-badge pc">COMPUTER CONTROLS</span>
+                <div class="tut-grid">
+                  <div class="tut-control-item">
+                    <kbd class="tut-key">A</kbd>
+                    <p>Hold <strong>A</strong> to <strong>SLIDE</strong></p>
+                  </div>
+                  <div class="tut-control-item">
+                    <kbd class="tut-key primary">D</kbd>
+                    <p>Press <strong>D</strong> to <strong>JUMP</strong></p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="tutorial-footer">
+              <button id="tutorialOkBtn" class="tutorial-ok-btn" type="button">OK</button>
+            </div>
+          </div>
         </div>
 
         <!-- Pre-Level 3-2-1 Countdown Overlay -->
