@@ -63,7 +63,6 @@ function autoSliceSpriteSheet(img) {
   try {
     imgData = octx.getImageData(0, 0, w, h);
   } catch (_) {
-    // Fallback equal split if pixel reading is restricted
     const slices = [];
     const frameW = Math.floor(w / 8);
     for (let i = 0; i < 8; i++) {
@@ -169,7 +168,6 @@ function autoSliceSpriteSheet(img) {
     segments.push({ x1: segStart, x2: w - 1 });
   }
 
-  // Fallback to 8 equal columns if characters touch slightly in the sheet
   if (segments.length < 2) {
     segments = [];
     const step = w / 8;
@@ -178,7 +176,6 @@ function autoSliceSpriteSheet(img) {
     }
   }
 
-  // Find vertical bounds for each frame and align all frames to a unified ground baseline
   const boxes = segments.map((seg) => {
     let minY = h;
     let maxY = 0;
@@ -197,7 +194,6 @@ function autoSliceSpriteSheet(img) {
     return { x1: seg.x1, x2: seg.x2, y1: minY, y2: maxY };
   });
 
-  // Use maximum frame dimensions so every frame shares exact scale & ground line
   let maxBoxW = 1;
   let maxBoxH = 1;
   for (const b of boxes) {
@@ -213,7 +209,6 @@ function autoSliceSpriteSheet(img) {
     fCanvas.height = maxBoxH;
     const fctx = fCanvas.getContext('2d');
     fctx.imageSmoothingEnabled = false;
-    // Center horizontally & snap feet to the bottom edge for smooth ground contact
     const destX = Math.floor((maxBoxW - bw) / 2);
     const destY = maxBoxH - bh;
     fctx.drawImage(offscreen, b.x1, b.y1, bw, bh, destX, destY, bw, bh);
@@ -256,7 +251,6 @@ function tryLoadRunSheet(index = 0) {
   );
 }
 
-// Start by checking for single 8-frame sprite sheet (hero-run-sheet.png / .jpg)
 tryLoadRunSheet(0);
 
 loadOptionalSprite('hero-idle.png', (img) => {
@@ -271,7 +265,7 @@ loadOptionalSprite('hero-slide.png', (img) => {
   heroSprites.slide = img;
 });
 
-// Custom Funny Obstacle Sound Files (Put these in the same folder as index.html)
+// Custom Funny Obstacle Sound Files
 const OBSTACLE_SFX_FILES = {
   guard: 'guard-mama.mp3',
   boroVai: 'boro-vai.mp3',
@@ -285,7 +279,6 @@ const OBSTACLE_SFX_FILES = {
 // Camera zoom-out factor (< 1 shows more of the upcoming road and obstacles)
 const WORLD_SCALE = 0.82;
 
-// Updated Level Order with matching map coordinates & location-specific obstacles
 const LEVELS_CONFIG = [
   {
     level: 1,
@@ -369,8 +362,78 @@ const LEVELS_CONFIG = [
   }
 ];
 
-// Preload per-level background images safely
+// Preload per-level background images + offscreen baked canvas cache for mobile GPU speed
 const levelBgCache = {};
+const bakedBgCache = {
+  level: -1,
+  w: 0,
+  h: 0,
+  canvas: document.createElement('canvas'),
+  baseX: 0,
+  baseY: 0,
+  drawW: 0,
+  drawH: 0,
+  extraX: 0,
+  ready: false
+};
+
+function bakeLevelBackground(lvl, targetW, targetH) {
+  if (targetW <= 0 || targetH <= 0) return;
+  const bgEntry = levelBgCache[lvl];
+  if (!bgEntry || !bgEntry.loaded || !bgEntry.img.complete || bgEntry.img.naturalWidth <= 0) {
+    bakedBgCache.ready = false;
+    return;
+  }
+
+  const img = bgEntry.img;
+  const imgRatio = img.naturalWidth / img.naturalHeight;
+  const boxRatio = targetW / targetH;
+  let drawW = targetW;
+  let drawH = targetH;
+  let baseX = 0;
+  let baseY = 0;
+
+  if (imgRatio > boxRatio) {
+    drawH = targetH;
+    drawW = targetH * imgRatio;
+    baseX = (targetW - drawW) / 2;
+  } else {
+    drawW = targetW;
+    drawH = targetW / imgRatio;
+    baseY = (targetH - drawH) / 2;
+  }
+
+  const bw = Math.ceil(drawW);
+  const bh = Math.ceil(drawH);
+
+  if (
+    bakedBgCache.ready &&
+    bakedBgCache.level === lvl &&
+    bakedBgCache.w === bw &&
+    bakedBgCache.h === bh
+  ) {
+    return;
+  }
+
+  bakedBgCache.canvas.width = bw;
+  bakedBgCache.canvas.height = bh;
+  const bctx = bakedBgCache.canvas.getContext('2d', { alpha: false });
+  bctx.drawImage(img, 0, 0, bw, bh);
+  // Pre-bake soft white overlay so mobile GPU doesn't blend a full-screen alpha quad every frame
+  bctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+  bctx.fillRect(0, 0, bw, bh);
+
+  bakedBgCache.level = lvl;
+  bakedBgCache.w = bw;
+  bakedBgCache.h = bh;
+  bakedBgCache.baseX = baseX;
+  bakedBgCache.baseY = baseY;
+  bakedBgCache.drawW = bw;
+  bakedBgCache.drawH = bh;
+  bakedBgCache.extraX = Math.max(0, (bw - targetW) * 0.42);
+  bakedBgCache.ready = true;
+}
+
 LEVELS_CONFIG.forEach((cfg) => {
   if (!cfg.bgImage) return;
   const img = new Image();
@@ -378,20 +441,27 @@ LEVELS_CONFIG.forEach((cfg) => {
   levelBgCache[cfg.level] = { img, loaded: false };
   img.addEventListener('load', () => {
     levelBgCache[cfg.level].loaded = true;
+    if (cfg.level === currentLevel && worldWidth > 0 && worldHeight > 0) {
+      bakeLevelBackground(currentLevel, worldWidth, worldHeight);
+    }
   });
   img.addEventListener('error', () => {
     levelBgCache[cfg.level].loaded = false;
   });
 });
 
-// Preload custom obstacle SFX safely
+// Preloaded Audio Pool (Prevents mobile cloneNode GC lag spikes)
 const obstacleSfxCache = {};
 Object.entries(OBSTACLE_SFX_FILES).forEach(([key, src]) => {
-  const audio = new Audio(src);
-  audio.preload = 'auto';
-  audio.volume = 0.95;
-  obstacleSfxCache[key] = { audio, valid: true };
-  audio.addEventListener('error', () => {
+  const pool = [];
+  for (let i = 0; i < 2; i++) {
+    const a = new Audio(src);
+    a.preload = 'auto';
+    a.volume = 0.95;
+    pool.push(a);
+  }
+  obstacleSfxCache[key] = { pool, idx: 0, valid: true };
+  pool[0].addEventListener('error', () => {
     obstacleSfxCache[key].valid = false;
   });
 });
@@ -428,9 +498,9 @@ function playOutcomeSfx(key) {
   if (!entry || !entry.ready || !entry.audio) return false;
 
   try {
-    const sfxInstance = entry.audio.cloneNode();
-    sfxInstance.volume = 1.0;
-    const playPromise = sfxInstance.play();
+    entry.audio.currentTime = 0;
+    entry.audio.volume = 1.0;
+    const playPromise = entry.audio.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch(() => {});
     }
@@ -448,7 +518,6 @@ function getLevelDuration(level) {
   return BASE_SECONDS + (level - 1) * STEP_SECONDS;
 }
 
-// Reset test unlock so only Level 1 starts unlocked, and load saved progress
 if (localStorage.getItem('campus_run_release_reset_v2') !== 'done') {
   localStorage.removeItem('campus_run_unlocked');
   localStorage.removeItem('campus_run_completed');
@@ -563,7 +632,6 @@ let isCountingDown = false;
 let isTutorialOpen = false;
 let tutorialShowTimer = null;
 
-// Setup optional tutorial.png vs built-in visual card
 if (tutorialCustomImg && tutorialFallbackGuide) {
   tutorialCustomImg.addEventListener('load', () => {
     if (tutorialCustomImg.naturalWidth > 0) {
@@ -760,8 +828,9 @@ function playCustomObstacleSfx(sfxKey) {
   if (!entry || !entry.valid) return;
 
   try {
-    const sfxInstance = entry.audio.cloneNode();
-    sfxInstance.volume = 0.95;
+    const sfxInstance = entry.pool[entry.idx];
+    entry.idx = (entry.idx + 1) % entry.pool.length;
+    sfxInstance.currentTime = 0;
     const playPromise = sfxInstance.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch(() => {});
@@ -937,7 +1006,6 @@ function toggleStoryMute() {
   applyMuteState();
 }
 
-// Keep external story audio strictly locked to video playback time
 storyVideo.addEventListener('timeupdate', () => {
   if (!storyAudio || !hasExternalAudio || isMuted || storyVideo.paused) return;
   if (storyAudio.paused && storyAudio.readyState >= 2) {
@@ -1128,7 +1196,7 @@ skipStoryBtn.addEventListener('click', (e) => {
   transitionToNoteScreen();
 });
 
-// 1. Splash Logo Sequence: fade in -> stay -> fade out -> Story Video
+// 1. Splash Logo Sequence
 function runSplashSequence() {
   showScreen(splashScreen, true);
   requestAnimationFrame(() => {
@@ -1145,7 +1213,7 @@ function runSplashSequence() {
   }, 2950);
 }
 
-// 2. Render 10 Interactive Campus Map Pins with Active Lighting & Auto Camera Focus
+// 2. Render 10 Interactive Campus Map Pins
 function clearLevelSerialTimers() {
   levelSerialTimers.forEach((t) => clearTimeout(t));
   levelSerialTimers = [];
@@ -1226,7 +1294,6 @@ function renderLevels(animateSerial = false, targetFocusLvl = focusedLevelOnMap)
     pins.push(pin);
   }
 
-  // Draw dashed path connecting buildings
   if (mapRouteSvg && routePoints.length > 1) {
     mapRouteSvg.innerHTML = `
       <polyline
@@ -1241,7 +1308,6 @@ function renderLevels(animateSerial = false, targetFocusLvl = focusedLevelOnMap)
     `;
   }
 
-  // Automatically scroll & center camera toward the active level pin
   focusMapOnLevel(activeFocusLvl, true);
 
   if (animateSerial) {
@@ -1350,9 +1416,9 @@ document.getElementById('hudBackBtn').addEventListener('click', () => {
   renderLevels(true, focusedLevelOnMap);
 });
 
-// 3. Gameplay Canvas Engine
+// 3. Gameplay Canvas Engine (Low-latency hardware context, 1:1 original speed physics)
 const canvas = document.getElementById('gameCanvas');
-const ctx = canvas.getContext('2d');
+const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
 const stageWrap = canvas.parentElement;
 
 let width = 0;
@@ -1374,17 +1440,20 @@ function resizeCanvas() {
   worldWidth = width / WORLD_SCALE;
   worldHeight = height / WORLD_SCALE;
   groundY = Math.floor(worldHeight * 0.66);
+
+  bakeLevelBackground(currentLevel, worldWidth, worldHeight);
 }
 window.addEventListener('resize', resizeCanvas);
 
 let currentLevel = 1;
 let remainingSeconds = BASE_SECONDS;
+let lastDisplayedSecond = -1;
 let lastTimestamp = 0;
 let rafId = null;
 let playing = false;
 let speed = 3.8;
 let frame = 0;
-let runDistance = 0; // Tracks ground distance covered for realistic stride sync
+let runDistance = 0;
 let obstacles = [];
 let spawnTimer = 100;
 
@@ -1538,6 +1607,7 @@ function startLevel(lvl) {
   focusedLevelOnMap = lvl;
   const cfg = getLevelConfig(lvl);
   remainingSeconds = getLevelDuration(lvl);
+  lastDisplayedSecond = Math.ceil(remainingSeconds);
   speed = 3.8 + (lvl - 1) * 0.22;
   frame = 0;
   runDistance = 0;
@@ -1546,7 +1616,7 @@ function startLevel(lvl) {
 
   hudLevelLabelEl.textContent = `LEVEL ${currentLevel}`;
   hudLevelEl.textContent = cfg.name;
-  hudTimerEl.textContent = `${Math.ceil(remainingSeconds)}s`;
+  hudTimerEl.textContent = `${lastDisplayedSecond}s`;
 
   levelCompleteModal.classList.remove('active');
   gameOverModal.classList.remove('active');
@@ -1614,7 +1684,6 @@ function setDuck(active) {
   }
 }
 
-// Right side (JUMP button + entire right half of screen)
 function bindJumpControl(el) {
   if (!el) return;
   el.addEventListener('touchstart', (e) => {
@@ -1649,7 +1718,6 @@ function bindJumpControl(el) {
   });
 }
 
-// Left side (SLIDE button + entire left half of screen)
 function bindSlideControl(el) {
   if (!el) return;
   el.addEventListener('touchstart', (e) => {
@@ -1682,7 +1750,6 @@ bindJumpControl(rightTouchZone);
 bindSlideControl(duckBtn);
 bindSlideControl(leftTouchZone);
 
-// Computer Controls: A = SLIDE, D = JUMP (plus Enter/Space to close tutorial)
 window.addEventListener('keydown', (e) => {
   if (isTutorialOpen) {
     if (e.code === 'Enter' || e.code === 'Space') {
@@ -2110,7 +2177,6 @@ function getActiveHeroSprite() {
   const runs = heroSprites.runFrames;
   const hasRuns = runs.length > 0;
 
-  // 1. Sliding state -> hero-slide.png (fallback: run frame with slight tilt)
   if (player.ducking && player.grounded) {
     if (heroSprites.slide) {
       return { img: heroSprites.slide, fallbackTilt: 0, isRunning: false };
@@ -2124,7 +2190,6 @@ function getActiveHeroSprite() {
     return null;
   }
 
-  // 2. Jumping / Airborne state -> hero-jump.png (fallback: airborne stride frame #4)
   if (!player.grounded) {
     if (heroSprites.jump) {
       return { img: heroSprites.jump, fallbackTilt: 0, isRunning: false };
@@ -2139,7 +2204,6 @@ function getActiveHeroSprite() {
     return null;
   }
 
-  // 3. Standing / Countdown Idle state -> hero-idle.png (fallback: contact frame #1)
   if (!playing || isCountingDown || isTutorialOpen) {
     if (heroSprites.idle) {
       return { img: heroSprites.idle, fallbackTilt: 0, isRunning: false };
@@ -2150,7 +2214,6 @@ function getActiveHeroSprite() {
     return null;
   }
 
-  // 4. Running state -> smoothly cycle through all 8 sliced frames
   if (hasRuns) {
     const frameIndex = getRunFrameIndex(runs.length);
     return { img: runs[frameIndex], fallbackTilt: 0, isRunning: true };
@@ -2171,13 +2234,12 @@ function drawHero() {
   const slideForward = sp * 10;
   const x = player.x + slideForward;
 
-  // Natural stride phase synced with RUN_STRIDE_LENGTH
   const stridePhase = (runDistance / RUN_STRIDE_LENGTH) * Math.PI * 2;
   const sinC = Math.sin(stridePhase);
   const cosC = Math.cos(stridePhase);
 
   const isActivelyRunning = playing && !isCountingDown && !isTutorialOpen && player.grounded && !player.ducking;
-  const strideBob = isActivelyRunning ? Math.abs(Math.sin(stridePhase)) * 1.8 : 0;
+  const strideBob = isActivelyRunning ? Math.abs(sinC) * 1.8 : 0;
 
   // Dynamic ground shadow
   const heightAboveGround = Math.max(0, groundY - (player.y + player.h));
@@ -2230,9 +2292,6 @@ function drawHero() {
     }
   }
 
-  // =========================================================
-  // RENDER AUTO-SLICED SPRITE SHEET OR PNG SPRITE
-  // =========================================================
   const activeSprite = getActiveHeroSprite();
   if (activeSprite && activeSprite.img) {
     const img = activeSprite.img;
@@ -2262,9 +2321,7 @@ function drawHero() {
     return;
   }
 
-  // =========================================================
-  // BACKUP PIXEL RENDER (IF NO SPRITE SHEET OR PNG FOUND)
-  // =========================================================
+  // Backup Pixel Render
   const runBob = isActivelyRunning ? Math.abs(sinC) * 3.4 : 0;
   const sprintLean =
     player.grounded && !player.ducking
@@ -2440,18 +2497,15 @@ function drawHero() {
 }
 
 function drawHeartIcon(cx, cy, size = 8) {
-  ctx.save();
   ctx.fillStyle = '#ef4444';
   ctx.beginPath();
   ctx.moveTo(cx, cy + size * 0.65);
   ctx.bezierCurveTo(cx - size * 1.1, cy - size * 0.1, cx - size * 0.55, cy - size * 0.9, cx, cy - size * 0.35);
   ctx.bezierCurveTo(cx + size * 0.55, cy - size * 0.9, cx + size * 1.1, cy - size * 0.1, cx, cy + size * 0.65);
   ctx.fill();
-  ctx.restore();
 }
 
 function drawMusicNoteIcon(cx, cy, color = '#7c3aed') {
-  ctx.save();
   ctx.fillStyle = color;
   ctx.strokeStyle = color;
   ctx.lineWidth = 2;
@@ -2464,11 +2518,9 @@ function drawMusicNoteIcon(cx, cy, color = '#7c3aed') {
   ctx.lineTo(cx + 9, cy - 5);
   ctx.lineTo(cx + 9, cy - 1);
   ctx.stroke();
-  ctx.restore();
 }
 
 function drawMessageBubble(cx, cy, text) {
-  ctx.save();
   ctx.font = 'bold 11px sans-serif';
   const textW = ctx.measureText(text).width;
   const padX = 8;
@@ -2496,7 +2548,6 @@ function drawMessageBubble(cx, cy, text) {
   ctx.fillStyle = '#111111';
   ctx.textAlign = 'center';
   ctx.fillText(text, cx, by + 14);
-  ctx.restore();
 }
 
 function drawLongHairGirl(gx, gy, gh, dressColor, withHeart = true) {
@@ -2984,7 +3035,6 @@ function drawObstacle(ob) {
     ctx.fillRect(x + 22, y + 8, 3.5, 3.5);
   }
 
-  ctx.save();
   ctx.font = '800 17.5px sans-serif';
   ctx.textAlign = 'center';
   ctx.lineJoin = 'round';
@@ -2993,7 +3043,6 @@ function drawObstacle(ob) {
   ctx.strokeText(ob.label, x + w / 2, labelY);
   ctx.fillStyle = '#111111';
   ctx.fillText(ob.label, x + w / 2, labelY);
-  ctx.restore();
 }
 
 function hits(a, b) {
@@ -3041,30 +3090,6 @@ function handleCaught(reason) {
   gameOverModal.classList.add('active');
 }
 
-function drawScrollingCoverImage(img, targetW, targetH) {
-  const imgRatio = img.naturalWidth / img.naturalHeight;
-  const boxRatio = targetW / targetH;
-  let drawW = targetW;
-  let drawH = targetH;
-  let baseX = 0;
-  let baseY = 0;
-
-  if (imgRatio > boxRatio) {
-    drawH = targetH;
-    drawW = targetH * imgRatio;
-    baseX = (targetW - drawW) / 2;
-  } else {
-    drawW = targetW;
-    drawH = targetW / imgRatio;
-    baseY = (targetH - drawH) / 2;
-  }
-
-  const extraX = Math.max(0, (drawW - targetW) * 0.42);
-  const panX = extraX > 0 ? Math.sin(frame * 0.008) * extraX : 0;
-
-  ctx.drawImage(img, baseX + panX, baseY, drawW, drawH);
-}
-
 function drawMotionGroundAndAccents() {
   const belowGroundH = Math.max(120, worldHeight - groundY + 120);
   ctx.fillStyle = '#111111';
@@ -3092,16 +3117,22 @@ function drawMotionGroundAndAccents() {
 }
 
 function drawLevelBackground() {
-  ctx.fillStyle = '#f9f9f6';
-  ctx.fillRect(-80, -80, worldWidth + 160, worldHeight + 160);
+  if (!bakedBgCache.ready || bakedBgCache.level !== currentLevel) {
+    bakeLevelBackground(currentLevel, worldWidth, worldHeight);
+  }
 
-  const bgEntry = levelBgCache[currentLevel];
-  if (bgEntry && bgEntry.loaded && bgEntry.img.complete && bgEntry.img.naturalWidth > 0) {
-    drawScrollingCoverImage(bgEntry.img, worldWidth, worldHeight);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
-    ctx.fillRect(-80, -80, worldWidth + 160, worldHeight + 160);
+  if (bakedBgCache.ready && bakedBgCache.level === currentLevel) {
+    const panX = bakedBgCache.extraX > 0 ? Math.sin(frame * 0.008) * bakedBgCache.extraX : 0;
+    ctx.drawImage(
+      bakedBgCache.canvas,
+      Math.round(bakedBgCache.baseX + panX),
+      Math.round(bakedBgCache.baseY)
+    );
     return;
   }
+
+  ctx.fillStyle = '#f9f9f6';
+  ctx.fillRect(-80, -80, worldWidth + 160, worldHeight + 160);
 
   ctx.strokeStyle = '#ecece6';
   ctx.lineWidth = 1;
@@ -3123,7 +3154,11 @@ function gameLoop(now) {
   runDistance += speed;
 
   remainingSeconds -= dt;
-  hudTimerEl.textContent = `${Math.max(0, Math.ceil(remainingSeconds))}s`;
+  const secCeil = Math.max(0, Math.ceil(remainingSeconds));
+  if (secCeil !== lastDisplayedSecond) {
+    lastDisplayedSecond = secCeil;
+    hudTimerEl.textContent = `${secCeil}s`;
+  }
 
   if (remainingSeconds <= 0) {
     handleLevelComplete();
